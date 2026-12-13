@@ -1,11 +1,30 @@
 const express = require("express");
+const crypto = require("crypto");
 const OpenAI = require("openai");
 
 const app = express();
-app.use(express.json());
+app.use(
+  express.json({
+    verify: (req, res, buf) => {
+      req.rawBody = buf;
+    }
+  })
+);
 
 const LINE_CHANNEL_ACCESS_TOKEN = process.env.LINE_CHANNEL_ACCESS_TOKEN;
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
+
+const LINE_CHANNEL_SECRET = process.env.LINE_CHANNEL_SECRET;
+
+// Accept only requests that LINE signed with the channel secret.
+function isFromLine(req) {
+  if (!LINE_CHANNEL_SECRET || !req.rawBody) return false;
+  const expected = Buffer.from(
+    crypto.createHmac("sha256", LINE_CHANNEL_SECRET).update(req.rawBody).digest("base64")
+  );
+  const received = Buffer.from(req.get("x-line-signature") || "");
+  return received.length === expected.length && crypto.timingSafeEqual(received, expected);
+}
 
 const openai = new OpenAI({
   apiKey: OPENAI_API_KEY
@@ -105,6 +124,10 @@ app.get("/", (req, res) => {
 });
 
 app.post("/webhook", async (req, res) => {
+  if (!isFromLine(req)) {
+    return res.status(401).send("Invalid signature");
+  }
+
   try {
     const events = req.body.events || [];
 
